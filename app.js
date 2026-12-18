@@ -1,6 +1,7 @@
 // app.js — 画面の動き（写真を受け取る → AI で範囲を分ける → 仕上げる → 保存）
-import { loadAI, segment } from "./segment.js";
+import { loadAI, segment, estimateDepth } from "./segment.js";
 import { analyze, render, overlay, describe, makeCanvas } from "./grade.js";
+import { depthOfField } from "./lens.js";
 import { STYLES } from "./styles.js";
 
 const $ = s => document.querySelector(s);
@@ -11,8 +12,10 @@ const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0
 const st = {
   full: null, prev: null, A: null, result: null,
   style: localStorage.getItem("shiage-style") || STYLES[0].id,
-  strength: 1, view: "after", holding: false,
+  strength: 1, bokeh: 1, lensed: null, view: "after", holding: false,
 };
+// 背景ボケをかけた絵（ボケの量が変わったときだけ作り直す）
+const lensPrev = () => (st.lensed ||= depthOfField(st.prev, st.A, st.bokeh, st.A.w, st.A.h));
 const curStyle = () => STYLES.find(s => s.id === st.style) || STYLES[0];
 
 // AI はページを開いたらすぐ読み込み始める（撮るころには準備ができているように）
@@ -60,9 +63,13 @@ async function openPhoto(file) {
     await frame();
     await aiReady;
     const seg = await segment(st.prev);
+    busy("AIが奥行きを測っています（一眼レフのボケ用）");
+    await frame();
+    const depth = await estimateDepth(st.prev).catch(e => { console.warn(e); return null; });
     busy("仕上げ中…");
     await frame();
-    st.A = analyze(st.prev, seg);
+    st.A = analyze(st.prev, seg, depth);
+    st.lensed = null;
     buildStyles();
     update();
     busy(null);
@@ -82,7 +89,7 @@ function buildStyles() {
     const b = document.createElement("button");
     b.className = "sty" + (sty.id === st.style ? " on" : "");
     b.dataset.id = sty.id;
-    const c = render(st.prev, st.A, sty, 1, tw, th);
+    const c = render(lensPrev(), st.A, sty, 1, tw, th);
     b.append(c);
     b.insertAdjacentHTML("beforeend", `<b>${sty.name}</b><small>${sty.sub}</small>`);
     b.onclick = () => {
@@ -98,7 +105,7 @@ function buildStyles() {
 // ===== 仕上げて表示 =====
 function update() {
   if (!st.A) return;
-  st.result = render(st.prev, st.A, curStyle(), st.strength, st.A.w, st.A.h);
+  st.result = render(lensPrev(), st.A, curStyle(), st.strength, st.A.w, st.A.h);
   showView();
   const list = describe(st.A, curStyle());
   $("#did").innerHTML =
@@ -144,11 +151,24 @@ $("#strength").addEventListener("input", e => {
   requestAnimationFrame(() => { pending = false; update(); });
 });
 
+// 背景ボケ（指を離したときに作り直す。作り直しに少し時間がかかるため）
+$("#bokeh").addEventListener("input", e => { $("#bokehVal").textContent = `${e.target.value}%`; });
+$("#bokeh").addEventListener("change", async e => {
+  st.bokeh = e.target.value / 100;
+  if (!st.A) return;
+  busy("ボケを作り直しています…");
+  await frame();
+  st.lensed = null;
+  update();
+  busy(null);
+});
+
 // ===== 保存・共有（保存用は大きいサイズで仕上げ直す）=====
 async function fullJpeg() {
   busy("高画質で仕上げ中…");
   await frame();
-  const c = render(st.full, st.A, curStyle(), st.strength, st.full.width, st.full.height);
+  const W = st.full.width, H = st.full.height;
+  const c = render(depthOfField(st.full, st.A, st.bokeh, W, H), st.A, curStyle(), st.strength, W, H);
   const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
   busy(null);
   const t = new Date(), p = n => String(n).padStart(2, "0");

@@ -8,10 +8,10 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 export const makeCanvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
 
 // 調整の種類（Lightroom と同じ名前）。数字は -1〜1 くらい。ev は露出の段（+1 で2倍明るい）
-const KEYS = ["ev", "temp", "tint", "contrast", "highlights", "shadows", "clarity", "dehaze", "sat", "green"];
-const [EV, TEMP, TINT, CON, HI, SH, CLA, DEH, SAT, GRN] = KEYS.map((_, i) => i);
+const KEYS = ["ev", "temp", "tint", "contrast", "highlights", "shadows", "clarity", "dehaze", "sat", "green", "blue"];
+const [EV, TEMP, TINT, CON, HI, SH, CLA, DEH, SAT, GRN, BLU] = KEYS.map((_, i) => i);
 const NP = KEYS.length;
-export const PARAM_NAMES = { ev: "露出", temp: "色温度", tint: "色かぶり", contrast: "コントラスト", highlights: "ハイライト", shadows: "シャドウ", clarity: "明瞭度", dehaze: "かすみの除去", sat: "彩度", green: "緑の色み" };
+export const PARAM_NAMES = { ev: "露出", temp: "色温度", tint: "色かぶり", contrast: "コントラスト", highlights: "ハイライト", shadows: "シャドウ", clarity: "明瞭度", dehaze: "かすみの除去", sat: "彩度", green: "緑の色み", blue: "青の深さ" };
 const toVec = (o = {}) => KEYS.map(k => o[k] || 0);
 
 // 画面の明るさ（sRGB）⇔ 光の強さ（リニア）の変換。露出は光の強さでかけると自然になる
@@ -79,8 +79,8 @@ function guided(I, p, w, h, r, eps, mI, vI) {
   return Ip;
 }
 
-// ===== 準備：写真を調べて、範囲の地図を整える =====
-export function analyze(pic, seg) {
+// ===== 準備：写真を調べて、範囲の地図を整える。depth は奥行き AI の結果（なくてもよい）=====
+export function analyze(pic, seg, depth) {
   const w = pic.width, h = pic.height, n = w * h;
   const d = pic.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
   const Y = new Float32Array(n), hist = new Uint32Array(256);
@@ -178,8 +178,60 @@ export function analyze(pic, seg) {
   // 構図のマスク（リールで手で置いている、直線・円形のグラデーションを自動で置く）
   const geo = makeGeo(w, h, { lx: gx, ly: gy, sx, sy, sr });
 
+  // ===== 一眼レフっぽさの準備 =====
+  // 奥行き（0＝遠い〜1＝近い）。輪郭に合わせて、空は一番遠いことにする
+  let dep;
+  if (depth) {
+    dep = guided(Y, resize(depth.data, depth.w, depth.h, w, h), w, h, r, 0.004, mI, vI);
+    if (skyM) for (let i = 0; i < n; i++) dep[i] = Math.min(dep[i], 1 - skyM[i]);
+  }
+  // ピントを合わせる深さ：人・車・動物がいればその平均、いなければ主役の場所
+  let focus = 0.6;
+  if (dep) {
+    let s = 0, c = 0;
+    if (masks[pj] && info[pj].area > 0.004) {
+      for (let i = 0; i < n; i += 3) if (masks[pj][i] > 0.5) { s += dep[i]; c++; }
+    }
+    if (!c) {
+      const x0 = Math.round(sx * w), y0 = Math.round(sy * h), rr = Math.max(2, Math.round(D * 0.02));
+      for (let y = Math.max(0, y0 - rr); y < Math.min(h, y0 + rr); y++) for (let x = Math.max(0, x0 - rr); x < Math.min(w, x0 + rr); x++) { s += dep[y * w + x]; c++; }
+    }
+    if (c) focus = s / c;
+  }
+  // ボケの量の地図（0＝くっきり〜1＝一番ボケる）。ボケは「近さの差」に比例する（本物のレンズと同じ）
+  // 人・車・動物がいる写真：主役にピント、奥は大きく・手前は少しボケる（ポートレート）
+  // いない写真（風景）：一眼でも手前から奥までくっきり撮るので、手前はボカさず、奥だけ少し
+  const hasSubj = !!(masks[pj] && info[pj].area > 0.004);
+  const coc = new Float32Array(n), far = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const dd = dep ? dep[i] : 0.5;
+    const back = smooth(0.06, 0.5, focus - dd), front = hasSubj ? smooth(0.15, 0.6, dd - focus) * 0.6 : 0;
+    coc[i] = Math.max(back, front) * (hasSubj ? 1 - 0.95 * masks[pj][i] : 0.55);
+    far[i] = dep ? 1 - dd : 0;
+  }
+
+  // 光の筋：光の場所に向かって明るい所を引き伸ばす（木の間から差し込む光のように）。小さい画像で計算して広げる
+  const rs = Math.min(1, 220 / Math.max(w, h)), rw = Math.max(8, Math.round(w * rs)), rh = Math.max(8, Math.round(h * rs));
+  const small = resize(Y, w, h, rw, rh), skyS = skyM ? resize(skyM, w, h, rw, rh) : null;
+  const src = new Float32Array(rw * rh);
+  for (let i = 0; i < rw * rh; i++) src[i] = smooth(0.55, 0.95, small[i]) * (skyS ? 0.4 + 0.6 * skyS[i] : 1);
+  const rayS = new Float32Array(rw * rh), lxs = gx * rw, lys = gy * rh, N = 36;
+  let rmax = 1e-6;
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+    let acc = 0, wsum = 0, decay = 1;
+    for (let k = 0; k < N; k++) {
+      const t = k / N, px = x + (lxs - x) * t * 0.95, py = y + (lys - y) * t * 0.95;
+      acc += src[(py | 0) * rw + (px | 0)] * decay; wsum += decay; decay *= 0.97;
+    }
+    const v = acc / wsum;
+    rayS[y * rw + x] = v;
+    if (v > rmax) rmax = v;
+  }
+  for (let i = 0; i < rw * rh; i++) rayS[i] /= rmax;
+  const rays = resize(rayS, rw, rh, w, h);
+
   return {
-    w, h, Y, Lb, masks: U, info, geo,
+    w, h, Y, Lb, masks: U, info, geo, coc, far, rays, focus, hasDepth: !!dep,
     p005: pct(0.005), p50: pct(0.5), p995: pct(0.995),
     glow: { x: gx, y: gy, str: clamp((bestV - mean) / 0.3, 0.2, 1) },
   };
@@ -228,7 +280,8 @@ export function render(src, A, style, s, W, H) {
   const rawEv = Math.log2(toLin(Gl.mid ?? 0.45) / Math.max(toLin(A.p50), 1e-3));
   // 白い背景の写真（真ん中の明るさが 0.7 より上）は、一番明るい所が 0.9 より暗くならない範囲で
   const floorEv = A.p50 > 0.7 ? Math.min(0, Math.log2(toLin(0.9) / Math.max(toLin(A.p995), 1e-3))) : -9;
-  const autoEv = rawEv > 0 ? Math.min(1.5, rawEv * 0.75) : Math.max(-0.8, floorEv, rawEv * 0.5);
+  // 劇的な型（シネマなど）は、写真全体をしっかり暗くしてよい（maxDark・autoDark）
+  const autoEv = rawEv > 0 ? Math.min(1.5, rawEv * 0.75) : Math.max(Gl.maxDark ?? -0.8, floorEv, rawEv * (Gl.autoDark ?? 0.5));
   gv[EV] += autoEv * s;
   const s1 = Math.min(1, s);
   const bp = clamp(A.p005 - 0.01, 0, 0.12) * s1 * 0.8, wp = 1 - clamp(0.985 - A.p995, 0, 0.15) * s1 * 0.8; // 黒と白の位置をそろえる
@@ -264,7 +317,8 @@ export function render(src, A, style, s, W, H) {
 
   // 地図の1行ぶんの「調整の数字」＝ 全体 ＋ Σ（範囲らしさ × 範囲の調整）。明瞭度用のぼかしも最後に入れておく
   // （1画素ずつ計算すると遅いので、地図の行ごとにまとめて計算して、使い回す）
-  const RW = aw * NP + aw;
+  // 行の後ろに：明瞭度用のぼかし・光の筋・遠さ の3つも入れておく
+  const RW = aw * NP + aw * 3;
   const cache = new Map();
   const mapRow = my => {
     let o = cache.get(my);
@@ -278,7 +332,10 @@ export function render(src, A, style, s, W, H) {
         if (wt > 0.004) for (let q = 0; q < NP; q++) o[c * NP + q] += wt * v[q];
       }
     }
-    for (let c = 0; c < aw; c++) o[aw * NP + c] = A.Lb[my * aw + c];
+    for (let c = 0; c < aw; c++) {
+      const i = my * aw + c;
+      o[aw * NP + c] = A.Lb[i]; o[aw * NP + aw + c] = A.rays[i]; o[aw * NP + aw * 2 + c] = A.far[i];
+    }
     if (cache.size > 4) cache.delete(cache.keys().next().value);
     cache.set(my, o);
     return o;
@@ -287,7 +344,10 @@ export function render(src, A, style, s, W, H) {
 
   let seed = 1234567; // 粒子用の乱数（毎回同じ粒になる）
   const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
-  const p = new Float32Array(NP), LN2 = Math.LN2, lbOff = aw * NP;
+  const p = new Float32Array(NP), LN2 = Math.LN2, lbOff = aw * NP, rayOff = lbOff + aw, farOff = lbOff + aw * 2;
+  // 空気感（遠くほどかすむ）と光の筋（補完：写っていない光を足す）
+  const haze = (Gl.haze || 0) * s, hz = Gl.hazeColor || [0.62, 0.66, 0.68];
+  const rayAmt = (Gl.rays || 0) * s * A.glow.str, rc = Gl.rayColor || [1, 0.85, 0.6];
 
   for (let y = 0; y < H; y++) {
     const ra = mapRow(Y0[y]), rb = mapRow(Y1[y]), ty = TY[y];
@@ -295,7 +355,10 @@ export function render(src, A, style, s, W, H) {
     for (let x = 0; x < W; x++) {
       const k = (y * W + x) * 4, c0 = X0[x], c1 = X1[x], tx = TX[x];
       for (let q = 0; q < NP; q++) p[q] = row[c0 + q] + (row[c1 + q] - row[c0 + q]) * tx;
-      const lb0 = row[lbOff + c0 / NP], lb1 = row[lbOff + c1 / NP];
+      const a0 = c0 / NP, a1 = c1 / NP;
+      const lb0 = row[lbOff + a0], lb1 = row[lbOff + a1];
+      const rayV = row[rayOff + a0] + (row[rayOff + a1] - row[rayOff + a0]) * tx;
+      const farV = row[farOff + a0] + (row[farOff + a1] - row[farOff + a0]) * tx;
 
       const R = d[k], Gc = d[k + 1], B = d[k + 2];
       const y0 = (0.299 * R + 0.587 * Gc + 0.114 * B) / 255;
@@ -329,14 +392,20 @@ export function render(src, A, style, s, W, H) {
       t = clamp(t, 0, 1);
       if (L > 1e-3) { const f = Math.min(4, t / L); r *= f; gg *= f; b *= f; } else { r = gg = b = t; }
 
-      // 4) 色：緑の色み（＋で黄・オリーブ寄り、−で青緑寄り）と彩度
-      const gr = p[GRN];
+      // 4) 色：緑の色み（＋で金色・アンバー寄り、−で青緑寄り）・青の深さ（−で青空を濃紺に）と彩度
+      const gr = clamp(p[GRN], -1.2, 1.2);
       if (gr) {
         const gw = gg - Math.max(r, b);
         if (gw > 0) {
           const q = Math.min(1, gw * 5) * gr;
-          if (q > 0) { r += q * (gg - r) * 0.55; b -= q * b * 0.15; } else { b += -q * (gg - b) * 0.45; r -= -q * r * 0.1; }
+          if (q > 0) { r += q * (gg - r) * 0.95; gg -= q * gg * 0.16; b -= q * b * 0.35; } // 緑 → 金色
+          else { b += -q * (gg - b) * 0.75; r -= -q * r * 0.25; } // 緑 → 青緑
         }
+      }
+      const bl = clamp(p[BLU], -1, 1);
+      if (bl) {
+        const bw = Math.min(1, Math.max(0, (b - Math.max(r, gg)) * 5));
+        if (bw > 0) { const f = 1 + bl * 0.55 * bw; r *= f * (1 + bl * 0.15 * bw); gg *= f; b *= f; } // −で暗く深い紺に
       }
       const sat = p[SAT] + deh * 0.25;
       if (sat) {
@@ -350,6 +419,10 @@ export function render(src, A, style, s, W, H) {
         const ws = (1 - t) * (1 - t) * s, wh = t * t * s;
         r += split.sh[0] * ws + split.hi[0] * wh; gg += split.sh[1] * ws + split.hi[1] * wh; b += split.sh[2] * ws + split.hi[2] * wh;
       }
+      // 5.5) 空気感：遠い所ほどうっすらかすませる（一眼の望遠・映画のような奥行き）
+      if (haze && farV > 0) { const f = haze * farV * farV; r += (hz[0] - r) * f; gg += (hz[1] - gg) * f; b += (hz[2] - b) * f; }
+      // 5.6) 光の筋：光の色を「スクリーン」で重ねる（明るくなるだけで黒くはならない）
+      if (rayAmt && rayV > 0.02) { const q = Math.min(1, rayAmt * rayV); r = 1 - (1 - r) * (1 - q * rc[0]); gg = 1 - (1 - gg) * (1 - q * rc[1]); b = 1 - (1 - b) * (1 - q * rc[2]); }
       // 6) フェード（黒を少し浮かせる）と粒子
       if (fade) { r = fade + r * (1 - fade * 1.5); gg = fade + gg * (1 - fade * 1.5); b = fade + b * (1 - fade * 1.5); }
       if (grain) { const nz = (rnd() + rnd() - 1) * grain * (0.4 + 2.4 * t * (1 - t)); r += nz; gg += nz; b += nz; }
