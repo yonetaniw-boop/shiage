@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>AI仕上げ（仮）</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">SHIAGE<span>AI仕上げ（仮）</span></div>
+  </header>
+
+  <main>
+    <!-- はじめの画面 -->
+    <section id="home" class="start">
+      <p class="kicker">AUTO MASKING EDIT</p>
+      <h1>撮るだけで、<br>プロの仕上げ。</h1>
+      <p class="lead">AIが写真を「空・木・地面・人」に分けて、<br>部分ごとに明るさと色を整えます。</p>
+      <label class="btn primary">撮る<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
+      <label class="btn ghost">写真を選ぶ<input id="pickIn" type="file" accept="image/*" hidden></label>
+      <p id="aiStatus" class="note">AIを準備中…</p>
+      <p class="note">ホーム画面に追加すると、ギャラリーの「共有」からも写真を送れます</p>
+    </section>
+
+    <!-- 仕上げの画面 -->
+    <section id="edit" class="edit hidden">
+      <div class="stage">
+        <canvas id="view"></canvas>
+        <div id="busy" class="busy hidden"><i></i><span></span></div>
+        <div id="holdHint" class="holdHint">長押しで元の写真</div>
+      </div>
+
+      <div class="seg" id="viewSeg">
+        <button data-v="after" class="on">仕上げ</button>
+        <button data-v="before">元の写真</button>
+        <button data-v="mask">範囲を見る</button>
+      </div>
+
+      <div class="styles" id="styles"></div>
+
+      <div class="row">
+        <span class="lbl">強さ</span>
+        <input id="strength" type="range" min="0" max="150" value="100">
+        <b id="strengthVal">100%</b>
+      </div>
+
+      <div class="actions">
+        <button id="save" class="btn primary">保存</button>
+        <button id="share" class="btn hidden">共有</button>
+      </div>
+      <div class="actions sub">
+        <label class="btn small">次を撮る<input id="camIn2" type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn small">写真を選ぶ<input id="pickIn2" type="file" accept="image/*" hidden></label>
+      </div>
+
+      <details class="did" open>
+        <summary>AIがやったこと</summary>
+        <div id="did"></div>
+      </details>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

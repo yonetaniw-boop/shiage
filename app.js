@@ -1,0 +1,191 @@
+// app.js — 画面の動き（写真を受け取る → AI で範囲を分ける → 仕上げる → 保存）
+import { loadAI, segment } from "./segment.js";
+import { analyze, render, overlay, describe, makeCanvas } from "./grade.js";
+import { STYLES } from "./styles.js";
+
+const $ = s => document.querySelector(s);
+const PREVIEW = 1280; // 画面で見る大きさ（長い辺）
+const FULL = 3000;    // 保存する大きさの上限（長い辺）。大きくするほど保存に時間がかかる（PCで4000pxが約5秒）
+const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+
+const st = {
+  full: null, prev: null, A: null, result: null,
+  style: localStorage.getItem("shiage-style") || STYLES[0].id,
+  strength: 1, view: "after", holding: false,
+};
+const curStyle = () => STYLES.find(s => s.id === st.style) || STYLES[0];
+
+// AI はページを開いたらすぐ読み込み始める（撮るころには準備ができているように）
+const aiReady = loadAI(p => { $("#aiStatus").textContent = `AIを読み込み中… ${Math.round(p * 100)}%（初回だけ約15MB）`; })
+  .then(() => { $("#aiStatus").textContent = "AIの準備OK。写真はスマホの外に出ません"; })
+  .catch(e => { console.error(e); $("#aiStatus").textContent = "AIの読み込みに失敗しました。通信を確かめて、開き直してください"; throw e; });
+
+// ===== 写真を受け取る =====
+for (const id of ["#camIn", "#pickIn", "#camIn2", "#pickIn2"]) {
+  $(id).addEventListener("change", e => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (f) openPhoto(f);
+  });
+}
+
+function fit(src, max) {
+  const W = src.width, H = src.height, s = Math.min(1, max / Math.max(W, H));
+  const c = makeCanvas(Math.round(W * s), Math.round(H * s)), g = c.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+function busy(text) {
+  $("#busy").classList.toggle("hidden", !text);
+  $("#busy span").textContent = text || "";
+}
+
+async function openPhoto(file) {
+  $("#home").classList.add("hidden");
+  $("#edit").classList.remove("hidden");
+  window.scrollTo(0, 0);
+  st.A = null;
+  busy("写真を読み込み中…");
+  try {
+    const bmp = await createImageBitmap(file);
+    st.full = fit(bmp, FULL);
+    st.prev = fit(bmp, PREVIEW);
+    bmp.close?.();
+    show(st.prev);
+    $("#styles").innerHTML = "";
+    $("#did").innerHTML = "";
+    busy("AIが写真を「空・木・地面・人…」に分けています");
+    await frame();
+    await aiReady;
+    const seg = await segment(st.prev);
+    busy("仕上げ中…");
+    await frame();
+    st.A = analyze(st.prev, seg);
+    buildStyles();
+    update();
+    busy(null);
+  } catch (e) {
+    console.error(e);
+    busy("うまく読み込めませんでした。別の写真で試してください");
+  }
+}
+
+// ===== 雰囲気の一覧（小さい見本つき）=====
+function buildStyles() {
+  const box = $("#styles");
+  box.innerHTML = "";
+  const s = 92 * 2 / Math.min(st.prev.width, st.prev.height);
+  const tw = Math.round(st.prev.width * s), th = Math.round(st.prev.height * s);
+  for (const sty of STYLES) {
+    const b = document.createElement("button");
+    b.className = "sty" + (sty.id === st.style ? " on" : "");
+    b.dataset.id = sty.id;
+    const c = render(st.prev, st.A, sty, 1, tw, th);
+    b.append(c);
+    b.insertAdjacentHTML("beforeend", `<b>${sty.name}</b><small>${sty.sub}</small>`);
+    b.onclick = () => {
+      st.style = sty.id;
+      localStorage.setItem("shiage-style", sty.id);
+      box.querySelectorAll(".sty").forEach(x => x.classList.toggle("on", x.dataset.id === sty.id));
+      update();
+    };
+    box.append(b);
+  }
+}
+
+// ===== 仕上げて表示 =====
+function update() {
+  if (!st.A) return;
+  st.result = render(st.prev, st.A, curStyle(), st.strength, st.A.w, st.A.h);
+  showView();
+  const list = describe(st.A, curStyle());
+  $("#did").innerHTML =
+    list.map(r => `<div class="drow"><div class="dname"><i style="background:rgb(${r.color})"></i>${r.name}${r.pct ? `<small>${r.pct}%</small>` : ""}</div><div class="ditems">${r.items.join("　")}</div></div>`).join("") +
+    `<p class="dnote">「手前・上の角・光・主役」は構図に合わせて自動で置いたマスク、ほかは AI が見分けた物の範囲です。写真全体の明るさ・黒と白の位置もそろえて、「${curStyle().name}」の色をのせています。</p>`;
+}
+
+function showView() {
+  if (!st.A) return;
+  if (st.holding || st.view === "before") show(st.prev);
+  else if (st.view === "mask") show(overlay(st.result, st.A, curStyle()));
+  else show(st.result);
+}
+
+function show(c) {
+  const v = $("#view");
+  if (v.width !== c.width || v.height !== c.height) { v.width = c.width; v.height = c.height; }
+  v.getContext("2d").drawImage(c, 0, 0);
+}
+
+// 表示の切りかえ
+$("#viewSeg").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  st.view = b.dataset.v;
+  $("#viewSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  showView();
+});
+
+// 長押しで元の写真
+const stage = $(".stage");
+stage.addEventListener("pointerdown", () => { st.holding = true; showView(); });
+for (const ev of ["pointerup", "pointerleave", "pointercancel"]) stage.addEventListener(ev, () => { if (st.holding) { st.holding = false; showView(); } });
+stage.addEventListener("contextmenu", e => e.preventDefault());
+
+// 強さ
+let pending = false;
+$("#strength").addEventListener("input", e => {
+  st.strength = e.target.value / 100;
+  $("#strengthVal").textContent = `${e.target.value}%`;
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; update(); });
+});
+
+// ===== 保存・共有（保存用は大きいサイズで仕上げ直す）=====
+async function fullJpeg() {
+  busy("高画質で仕上げ中…");
+  await frame();
+  const c = render(st.full, st.A, curStyle(), st.strength, st.full.width, st.full.height);
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+  busy(null);
+  const t = new Date(), p = n => String(n).padStart(2, "0");
+  const name = `shiage_${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}.jpg`;
+  return { blob, name };
+}
+
+$("#save").addEventListener("click", async () => {
+  if (!st.A) return;
+  const { blob, name } = await fullJpeg();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+
+// ===== スマホでアプリとして使う準備（https で開いたときだけ動く）=====
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(console.error);
+
+// ギャラリーの「共有」→「仕上げ」で送られてきた写真を開く
+if (new URLSearchParams(location.search).has("shared") && "caches" in self) {
+  (async () => {
+    const c = await caches.open("shiage-shared");
+    const r = await c.match("shared-photo");
+    history.replaceState(null, "", location.pathname);
+    if (!r) return;
+    const blob = await r.blob();
+    await c.delete("shared-photo");
+    openPhoto(blob);
+  })();
+}
+
+const canShareFiles =!!(navigator.canShare && navigator.canShare({ files: [new File([""], "a.jpg", { type: "image/jpeg" })] }));
+if (canShareFiles) $("#share").classList.remove("hidden");
+$("#share").addEventListener("click", async () => {
+  if (!st.A) return;
+  const { blob, name } = await fullJpeg();
+  try { await navigator.share({ files: [new File([blob], name, { type: "image/jpeg" })] }); } catch (e) { /* 閉じただけ */ }
+});
