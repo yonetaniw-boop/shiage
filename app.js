@@ -1,6 +1,6 @@
 // app.js — 画面の動き（写真を受け取る → AI で範囲を分ける → 仕上げる → 保存）
 import { loadAI, segment, estimateDepth } from "./segment.js";
-import { analyze, render, overlay, describe, makeCanvas } from "./grade.js";
+import { analyze, render, overlay, describe, makeCanvas, refocus } from "./grade.js";
 import { depthOfField } from "./lens.js";
 import { STYLES } from "./styles.js";
 
@@ -19,7 +19,7 @@ const lensPrev = () => (st.lensed ||= depthOfField(st.prev, st.A, st.bokeh, st.A
 const curStyle = () => STYLES.find(s => s.id === st.style) || STYLES[0];
 
 // AI はページを開いたらすぐ読み込み始める（撮るころには準備ができているように）
-const aiReady = loadAI(p => { $("#aiStatus").textContent = `AIを読み込み中… ${Math.round(p * 100)}%（初回だけ約15MB）`; })
+const aiReady = loadAI(p => { $("#aiStatus").textContent = `AIを読み込み中… ${Math.round(p * 100)}%（初回だけ約40MB）`; })
   .then(() => { $("#aiStatus").textContent = "AIの準備OK。写真はスマホの外に出ません"; })
   .catch(e => { console.error(e); $("#aiStatus").textContent = "AIの読み込みに失敗しました。通信を確かめて、開き直してください"; throw e; });
 
@@ -50,6 +50,7 @@ async function openPhoto(file) {
   $("#edit").classList.remove("hidden");
   window.scrollTo(0, 0);
   st.A = null;
+  showSubject();
   busy("写真を読み込み中…");
   try {
     const bmp = await createImageBitmap(file);
@@ -107,6 +108,7 @@ function update() {
   if (!st.A) return;
   st.result = render(lensPrev(), st.A, curStyle(), st.strength, st.A.w, st.A.h);
   showView();
+  showSubject();
   const list = describe(st.A, curStyle());
   $("#did").innerHTML =
     list.map(r => `<div class="drow"><div class="dname"><i style="background:rgb(${r.color})"></i>${r.name}${r.pct ? `<small>${r.pct}%</small>` : ""}</div><div class="ditems">${r.items.join("　")}</div></div>`).join("") +
@@ -135,11 +137,52 @@ $("#viewSeg").addEventListener("click", e => {
   showView();
 });
 
-// 長押しで元の写真
+// 写真の操作：タップ＝そこを主役（ピント）にする　長押し＝元の写真を見る
 const stage = $(".stage");
-stage.addEventListener("pointerdown", () => { st.holding = true; showView(); });
-for (const ev of ["pointerup", "pointerleave", "pointercancel"]) stage.addEventListener(ev, () => { if (st.holding) { st.holding = false; showView(); } });
+let press = null;
+stage.addEventListener("pointerdown", e => {
+  if (!st.A) return;
+  press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { st.holding = true; showView(); }, 300) };
+});
+stage.addEventListener("pointermove", e => {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) { clearTimeout(press.timer); press = null; }
+});
+stage.addEventListener("pointerup", e => {
+  if (st.holding) { st.holding = false; showView(); press = null; return; }
+  if (!press) return;
+  clearTimeout(press.timer); press = null;
+  const r = $("#view").getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) focusAt(fx, fy, e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top);
+});
+for (const ev of ["pointerleave", "pointercancel"]) stage.addEventListener(ev, () => {
+  if (press) { clearTimeout(press.timer); press = null; }
+  if (st.holding) { st.holding = false; showView(); }
+});
 stage.addEventListener("contextmenu", e => e.preventDefault());
+
+async function focusAt(fx, fy, px, py) {
+  const af = $("#af");
+  af.style.left = `${px}px`; af.style.top = `${py}px`;
+  af.className = "af on busy";
+  await frame();
+  if (refocus(st.A, fx, fy)) {
+    st.lensed = null;
+    if ($("#bokeh").value === "0") { $("#bokeh").value = 100; $("#bokehVal").textContent = "100%"; st.bokeh = 1; }
+    update();
+    buildStyles();
+  }
+  af.className = "af on";
+  setTimeout(() => (af.className = "af"), 600);
+}
+
+// 左上に「いまの主役」を出す
+function showSubject() {
+  const t = $("#subjTag"), s = st.A?.subject;
+  t.classList.toggle("hidden", !st.A);
+  if (!st.A) return;
+  t.textContent = !st.A.hasDepth ? "背景ボケなし（奥行きAIが使えません）" : s?.label ? `主役：${s.label}` : "主役なし（風景はボカさない）";
+}
 
 // 強さ
 let pending = false;

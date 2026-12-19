@@ -34,6 +34,11 @@ h1 { font-size: 36px; line-height: 1.35; font-weight: 900; margin-bottom: 18px; 
   touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #view { display: block; max-width: 100%; max-height: 64vh; width: auto; height: auto; }
 .holdHint { position: absolute; right: 8px; bottom: 8px; font-size: 11px; color: #ddd; background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 999px; pointer-events: none; }
+.subjTag { position: absolute; left: 8px; top: 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,.6); padding: 4px 10px; border-radius: 999px; pointer-events: none; }
+/* ピント枠（一眼のファインダーのような四角）。タップした所に一瞬出る */
+.af { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border: 2px solid #fff; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.af.on { opacity: 1; }
+.af.busy { border-color: #ffd84d; }
 .busy { position: absolute; inset: 0; background: rgba(0,0,0,.6); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; text-align: center; font-size: 14px; line-height: 1.6; }
 .busy i { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #444; border-top-color: #fff; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

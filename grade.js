@@ -2,10 +2,9 @@
 // 流れ：analyze() で AI の粗い地図を写真の輪郭にぴったり合わせる
 //    → render() で雰囲気の型（styles.js）どおりに、部分ごとに明るさと色を変える
 import { REGIONS } from "./segment.js";
-
-const clamp = (n, a, b) => (n < a ? a : n > b ? b : n);
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-export const makeCanvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+import { findSubject, tapSubject } from "./subject.js";
+import { clamp, smooth, makeCanvas, box, resize, guided } from "./util.js";
+export { makeCanvas };
 
 // 調整の種類（Lightroom と同じ名前）。数字は -1〜1 くらい。ev は露出の段（+1 で2倍明るい）
 const KEYS = ["ev", "temp", "tint", "contrast", "highlights", "shadows", "clarity", "dehaze", "sat", "green", "blue"];
@@ -24,60 +23,6 @@ for (let i = 0; i <= ENC_N; i++) {
 }
 const enc = x => ENC[x <= 0 ? 0 : x >= ENC_MAX ? ENC_N : (x * (ENC_N / ENC_MAX)) | 0];
 
-// ぼかし（まわり r マスの平均）。縦横に分けて計算すると速い
-function box(src, w, h, r) {
-  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const o = y * w;
-    let s = 0;
-    for (let x = 0; x <= r && x < w; x++) s += src[o + x];
-    for (let x = 0; x < w; x++) {
-      tmp[o + x] = s / (Math.min(w - 1, x + r) - Math.max(0, x - r) + 1);
-      if (x + r + 1 < w) s += src[o + x + r + 1];
-      if (x - r >= 0) s -= src[o + x - r];
-    }
-  }
-  for (let x = 0; x < w; x++) {
-    let s = 0;
-    for (let y = 0; y <= r && y < h; y++) s += tmp[y * w + x];
-    for (let y = 0; y < h; y++) {
-      out[y * w + x] = s / (Math.min(h - 1, y + r) - Math.max(0, y - r) + 1);
-      if (y + r + 1 < h) s += tmp[(y + r + 1) * w + x];
-      if (y - r >= 0) s -= tmp[(y - r) * w + x];
-    }
-  }
-  return out;
-}
-
-// 粗い地図を大きくする（なめらかに引き伸ばす）
-function resize(src, sw, sh, w, h) {
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const fy = ((y + 0.5) * sh) / h - 0.5, y0 = clamp(Math.floor(fy), 0, sh - 1), y1 = Math.min(sh - 1, y0 + 1), ty = clamp(fy - y0, 0, 1);
-    for (let x = 0; x < w; x++) {
-      const fx = ((x + 0.5) * sw) / w - 0.5, x0 = clamp(Math.floor(fx), 0, sw - 1), x1 = Math.min(sw - 1, x0 + 1), tx = clamp(fx - x0, 0, 1);
-      const a = src[y0 * sw + x0] + (src[y0 * sw + x1] - src[y0 * sw + x0]) * tx;
-      const b = src[y1 * sw + x0] + (src[y1 * sw + x1] - src[y1 * sw + x0]) * tx;
-      out[y * w + x] = a + (b - a) * ty;
-    }
-  }
-  return out;
-}
-
-// ガイデッドフィルター：粗い地図のふちを、写真の明るさの境目（空と木の境など）に沿わせる
-function guided(I, p, w, h, r, eps, mI, vI) {
-  const n = w * h, Ip = new Float32Array(n);
-  for (let i = 0; i < n; i++) Ip[i] = I[i] * p[i];
-  const mp = box(p, w, h, r), mIp = box(Ip, w, h, r);
-  const a = new Float32Array(n), b = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    a[i] = (mIp[i] - mI[i] * mp[i]) / (vI[i] + eps);
-    b[i] = mp[i] - a[i] * mI[i];
-  }
-  const ma = box(a, w, h, r), mb = box(b, w, h, r);
-  for (let i = 0; i < n; i++) Ip[i] = clamp(ma[i] * I[i] + mb[i], 0, 1);
-  return Ip;
-}
 
 // ===== 準備：写真を調べて、範囲の地図を整える。depth は奥行き AI の結果（なくてもよい）=====
 export function analyze(pic, seg, depth) {
@@ -157,58 +102,30 @@ export function analyze(pic, seg, depth) {
   }
   mean /= cnt;
 
-  // 主役：人・車・動物が写っていればそこ。いなければ、真ん中あたりで明るくて目が行く所（道の先など）
-  const pj = REGIONS.findIndex(r => r.id === "person");
-  let sx, sy, sr;
-  if (masks[pj] && info[pj].area > 0.004) {
-    let cx = 0, cy = 0, c = 0;
-    for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) { const v = masks[pj][y * w + x]; if (v > 0.5) { cx += x * v; cy += y * v; c += v; } }
-    sx = cx / c / w; sy = cy / c / h; sr = clamp(Math.sqrt(info[pj].area) * 0.75, 0.08, 0.3);
-  } else {
-    let bs = -1;
-    for (let ty = 0; ty < G; ty++) for (let tx = 0; tx < G; tx++) {
-      const fx = (tx + 0.5) / G, fy = (ty + 0.5) / G;
-      if (fx < 0.2 || fx > 0.8 || fy < 0.3 || fy > 0.75) continue;
-      const v = Lc[Math.min(h - 1, Math.round(fy * h)) * w + Math.min(w - 1, Math.round(fx * w))] - Math.hypot(fx - 0.5, fy - 0.55) * 0.3;
-      if (v > bs) { bs = v; sx = fx; sy = fy; }
-    }
-    sr = 0.12;
-  }
-
-  // 構図のマスク（リールで手で置いている、直線・円形のグラデーションを自動で置く）
-  const geo = makeGeo(w, h, { lx: gx, ly: gy, sx, sy, sr });
-
   // ===== 一眼レフっぽさの準備 =====
   // 奥行き（0＝遠い〜1＝近い）。輪郭に合わせて、空は一番遠いことにする
-  let dep;
+  let dep = null;
   if (depth) {
     dep = guided(Y, resize(depth.data, depth.w, depth.h, w, h), w, h, r, 0.004, mI, vI);
     if (skyM) for (let i = 0; i < n; i++) dep[i] = Math.min(dep[i], 1 - skyM[i]);
   }
-  // ピントを合わせる深さ：人・車・動物がいればその平均、いなければ主役の場所
-  let focus = 0.6;
-  if (dep) {
-    let s = 0, c = 0;
-    if (masks[pj] && info[pj].area > 0.004) {
-      for (let i = 0; i < n; i += 3) if (masks[pj][i] > 0.5) { s += dep[i]; c++; }
-    }
-    if (!c) {
-      const x0 = Math.round(sx * w), y0 = Math.round(sy * h), rr = Math.max(2, Math.round(D * 0.02));
-      for (let y = Math.max(0, y0 - rr); y < Math.min(h, y0 + rr); y++) for (let x = Math.max(0, x0 - rr); x < Math.min(w, x0 + rr); x++) { s += dep[y * w + x]; c++; }
-    }
-    if (c) focus = s / c;
+  const far = new Float32Array(n);
+  if (dep) for (let i = 0; i < n; i++) far[i] = 1 - dep[i];
+
+  // 主役（目立たせたい所）を決めて、ボケの量の地図を作る（くわしくは subject.js）
+  const sctx = { w, h, Y, mI, vI, dep, seg };
+  const sub = findSubject(sctx);
+  // 主役がいないとき（風景など）の「主役」マスクは、真ん中あたりで明るくて目が行く所（道の先など）に置く
+  let bx = 0.5, by = 0.55, bs = -1;
+  for (let ty = 0; ty < G; ty++) for (let tx = 0; tx < G; tx++) {
+    const fx = (tx + 0.5) / G, fy = (ty + 0.5) / G;
+    if (fx < 0.2 || fx > 0.8 || fy < 0.3 || fy > 0.75) continue;
+    const v = Lc[Math.min(h - 1, Math.round(fy * h)) * w + Math.min(w - 1, Math.round(fx * w))] - Math.hypot(fx - 0.5, fy - 0.55) * 0.3;
+    if (v > bs) { bs = v; bx = fx; by = fy; }
   }
-  // ボケの量の地図（0＝くっきり〜1＝一番ボケる）。ボケは「近さの差」に比例する（本物のレンズと同じ）
-  // 人・車・動物がいる写真：主役にピント、奥は大きく・手前は少しボケる（ポートレート）
-  // いない写真（風景）：一眼でも手前から奥までくっきり撮るので、手前はボカさず、奥だけ少し
-  const hasSubj = !!(masks[pj] && info[pj].area > 0.004);
-  const coc = new Float32Array(n), far = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const dd = dep ? dep[i] : 0.5;
-    const back = smooth(0.06, 0.5, focus - dd), front = hasSubj ? smooth(0.15, 0.6, dd - focus) * 0.6 : 0;
-    coc[i] = Math.max(back, front) * (hasSubj ? 1 - 0.95 * masks[pj][i] : 0.55);
-    far[i] = dep ? 1 - dd : 0;
-  }
+
+  // 構図のマスク（リールで手で置いている、直線・円形のグラデーションを自動で置く）
+  const geo = makeGeo(w, h, { lx: gx, ly: gy, ...subjectSpot(sub, bx, by) }, sub.mask);
 
   // 光の筋：光の場所に向かって明るい所を引き伸ばす（木の間から差し込む光のように）。小さい画像で計算して広げる
   const rs = Math.min(1, 220 / Math.max(w, h)), rw = Math.max(8, Math.round(w * rs)), rh = Math.max(8, Math.round(h * rs));
@@ -231,7 +148,8 @@ export function analyze(pic, seg, depth) {
   const rays = resize(rayS, rw, rh, w, h);
 
   return {
-    w, h, Y, Lb, masks: U, info, geo, coc, far, rays, focus, hasDepth: !!dep,
+    w, h, Y, Lb, masks: U, info, geo, coc: sub.coc, far, rays, focus: sub.focus, hasDepth: !!dep,
+    subject: { label: sub.label, x: sub.x, y: sub.y, tapped: false }, _s: { sctx, S: sub.S, bx, by },
     p005: pct(0.005), p50: pct(0.5), p995: pct(0.995),
     glow: { x: gx, y: gy, str: clamp((bestV - mean) / 0.3, 0.2, 1) },
   };
@@ -244,7 +162,25 @@ export const GEO = [
   { id: "light", name: "光", color: [255, 225, 0] },
   { id: "subject", name: "主役", color: [60, 90, 255] },
 ];
-function makeGeo(w, h, { lx, ly, sx, sy, sr }) {
+// 主役マスクの場所と大きさ。主役がいればそこ、いなければ (bx,by) の明るい所
+function subjectSpot(sub, bx, by) {
+  return sub.label ? { sx: sub.x, sy: sub.y, sr: sub.r } : { sx: bx, sy: by, sr: 0.12 };
+}
+
+// 写真をタップした所（fx,fy＝0〜1）を主役にして、ボケの地図と主役マスクを作り直す。できたら true
+export function refocus(A, fx, fy) {
+  const { sctx, S, bx, by } = A._s;
+  const sub = tapSubject(sctx, S, fx, fy);
+  if (!sub) return false;
+  A.coc = sub.coc;
+  A.focus = sub.focus;
+  A.subject = { label: sub.label, x: sub.x, y: sub.y, tapped: true };
+  A.geo = makeGeo(A.w, A.h, { lx: A.glow.x, ly: A.glow.y, ...subjectSpot(sub, bx, by) }, sub.mask);
+  return true;
+}
+
+// smask＝主役の形（あれば、円形のマスクに形も足す。Lightroom の「被写体を選択」と同じ考え）
+function makeGeo(w, h, { lx, ly, sx, sy, sr }, smask) {
   const n = w * h, D = Math.hypot(w, h);
   const out = GEO.map(() => new Uint8Array(n));
   // 上の角：光と反対側の上の角から、斜めの直線グラデーション
@@ -261,7 +197,8 @@ function makeGeo(w, h, { lx, ly, sx, sy, sr }) {
       out[0][i] = bottom * 255;
       out[1][i] = (1 - smooth(0.05, 0.42, u)) * 255;
       out[2][i] = Math.exp(-((x - lxp) ** 2 + (y - lyp) ** 2) / ls2) * 255;
-      out[3][i] = Math.exp(-((x - sxp) ** 2 + (y - syp) ** 2) / ss2) * 255;
+      const rad = Math.exp(-((x - sxp) ** 2 + (y - syp) ** 2) / ss2);
+      out[3][i] = (smask ? Math.max(rad * 0.7, smask[i] * 0.9) : rad) * 255;
     }
   }
   return { masks: out, pts: [[0.5, 0.88], [lx < 0.5 ? 0.82 : 0.18, 0.1], [lx, ly], [sx, sy]] };
@@ -444,7 +381,8 @@ function layers(A, style) {
   const out = [];
   GEO.forEach((gm, j) => {
     const items = regionItems(style.geo?.[gm.id]);
-    if (items.length) out.push({ kind: "geo", name: gm.name, color: gm.color, mask: A.geo.masks[j], items, pt: A.geo.pts[j] });
+    const name = gm.id === "subject" && A.subject?.label ? `主役（${A.subject.label}）` : gm.name;
+    if (items.length) out.push({ kind: "geo", name, color: gm.color, mask: A.geo.masks[j], items, pt: A.geo.pts[j] });
   });
   REGIONS.forEach((reg, j) => {
     const inf = A.info[j], items = regionItems(style.regions?.[reg.id]);

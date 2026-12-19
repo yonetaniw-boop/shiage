@@ -90,10 +90,12 @@ export async function segment(src) {
   }
 
   // 1マスごとに「各物である確率」を出して、範囲ごとに足し合わせる
-  const maps = REGIONS.map(() => new Float32Array(n));
+  // cls には「一番それらしい物の番号」を入れておく（主役を探すのに使う。names[番号] が物の名前）
+  const maps = REGIONS.map(() => new Float32Array(n)), cls = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    let mx = -Infinity;
-    for (let k = 0; k < K; k++) { const v = L[k * n + i]; if (v > mx) mx = v; }
+    let mx = -Infinity, best = 0;
+    for (let k = 0; k < K; k++) { const v = L[k * n + i]; if (v > mx) { mx = v; best = k; } }
+    cls[i] = best;
     let sum = 0;
     for (let k = 0; k < K; k++) sum += Math.exp(L[k * n + i] - mx);
     for (let k = 0; k < K; k++) {
@@ -101,5 +103,6 @@ export async function segment(src) {
       if (j >= 0) maps[j][i] += Math.exp(L[k * n + i] - mx) / sum;
     }
   }
-  return { w, h, maps };
+  const names = Array.from({ length: K }, (_, k) => String(id2label[k] ?? "").trim().toLowerCase());
+  return { w, h, maps, cls, names };
 }

@@ -3,7 +3,7 @@
 //    → 写真を小さくして、丸い形（レンズの絞りの形）で3段階ボカした絵を作る
 //    → 1画素ずつ、ボケの量に合わせて「くっきり」と「ボケ3段階」を混ぜる
 // 明るい点は、ボカす前に光を強めておくと、一眼のような丸い玉ボケになる
-import { makeCanvas } from "./grade.js";
+import { makeCanvas } from "./util.js";
 
 const clamp = (n, a, b) => (n < a ? a : n > b ? b : n);
 const LIN = new Float32Array(256);
@@ -71,7 +71,7 @@ function pick(L, fx, fy, out) {
 export function depthOfField(src, A, amount, W, H) {
   const out = makeCanvas(W, H), g = out.getContext("2d", { willReadFrequently: true });
   g.drawImage(src, 0, 0, W, H);
-  if (!(amount > 0.01) || !A.hasDepth) return out;
+  if (!(amount > 0.01) || !A.hasDepth || A.focus == null) return out; // 主役がいない写真はボカさない
 
   // 1) 小さい画像（長い辺 480px）を作り、光の強さに直して、明るい点を強める（玉ボケ用）
   const s = Math.min(1, 480 / Math.max(W, H)), sw = Math.max(16, Math.round(W * s)), sh = Math.max(16, Math.round(H * s));
