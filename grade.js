@@ -15,13 +15,21 @@ const toVec = (o = {}) => KEYS.map(k => o[k] || 0);
 
 // 画面の明るさ（sRGB）⇔ 光の強さ（リニア）の変換。露出は光の強さでかけると自然になる
 const toLin = x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
-const ENC_N = 4096, ENC_MAX = 4, ENC = new Float32Array(ENC_N + 1);
-for (let i = 0; i <= ENC_N; i++) {
-  let x = (i / ENC_N) * ENC_MAX;
-  if (x > 0.8) x = 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2)); // 明るすぎる所はなだらかに白へ（白とびしにくい）
-  ENC[i] = x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055;
+const ENC_N = 4096, ENC = new Float32Array(ENC_N + 1);
+for (let i = 0; i <= ENC_N; i++) { const x = i / ENC_N; ENC[i] = x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055; }
+const enc = x => ENC[x <= 0 ? 0 : x >= 1 ? ENC_N : (x * ENC_N) | 0];
+// 明るすぎる所はなだらかに白へ（白とびしにくい）。赤・緑・青を同じ割合で押さえるので、光の所の金色などの色が残る
+// （前は1色ずつ押さえていたので、明るい所ほど色が抜けて白っぽくなっていた）。ものすごく明るい所だけ白に近づける
+const roll = x => (x > 0.8 ? 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2)) : x);
+function encRGB(o, r, g, b) {
+  const mx = Math.max(r, g, b);
+  if (mx > 0.8) {
+    const k = roll(mx) / mx, wv = smooth(1.6, 5, mx) * 0.85; // wv：白に近づける量
+    r = r * k; g = g * k; b = b * k;
+    const t = roll(mx); r += (t - r) * wv; g += (t - g) * wv; b += (t - b) * wv;
+  }
+  o[0] = enc(r); o[1] = enc(g); o[2] = enc(b);
 }
-const enc = x => ENC[x <= 0 ? 0 : x >= ENC_MAX ? ENC_N : (x * (ENC_N / ENC_MAX)) | 0];
 
 
 // ===== 準備：写真を調べて、範囲の地図を整える。depth は奥行き AI の結果（なくてもよい）=====
@@ -285,6 +293,7 @@ export function render(src, A, style, s, W, H) {
   // 空気感（遠くほどかすむ）と光の筋（補完：写っていない光を足す）
   const haze = (Gl.haze || 0) * s, hz = Gl.hazeColor || [0.62, 0.66, 0.68];
   const rayAmt = (Gl.rays || 0) * s * A.glow.str, rc = Gl.rayColor || [1, 0.85, 0.6];
+  const rich = (Gl.rich || 0) * s, px = [0, 0, 0]; // rich：暗くした分だけ色を濃くする量
 
   for (let y = 0; y < H; y++) {
     const ra = mapRow(Y0[y]), rb = mapRow(Y1[y]), ty = TY[y];
@@ -307,7 +316,8 @@ export function render(src, A, style, s, W, H) {
       const ev = p[EV] + glowEv * glow - vig * 1.3 * vg;
       const temp = p[TEMP] + glowWarm * glow;
       const m = Math.exp(ev * LN2);
-      let r = enc(LUT[R] * m * (1 + 0.2 * temp)), gg = enc(LUT[Gc] * m * (1 - 0.08 * p[TINT])), b = enc(LUT[B] * m * (1 - 0.2 * temp));
+      encRGB(px, LUT[R] * m * (1 + 0.2 * temp), LUT[Gc] * m * (1 - 0.08 * p[TINT]), LUT[B] * m * (1 - 0.2 * temp));
+      let r = px[0], gg = px[1], b = px[2];
 
       // 2) モノクロ（赤・緑・青の混ぜ方で、空の暗さなどが決まる）
       if (mono) { const v = mono[0] * r + mono[1] * gg + mono[2] * b; r += (v - r) * ms; gg += (v - gg) * ms; b += (v - b) * ms; }
@@ -344,6 +354,13 @@ export function render(src, A, style, s, W, H) {
         const bw = Math.min(1, Math.max(0, (b - Math.max(r, gg)) * 5));
         if (bw > 0) { const f = 1 + bl * 0.55 * bw; r *= f * (1 + bl * 0.15 * bw); gg *= f; b *= f; } // −で暗く深い紺に
       }
+      // 暗くした分だけ色を濃くする（リールの完成は、暗くしても色が濃い。暗くするだけだと色がくすむ）
+      // 1段暗くすると色の濃さは約 0.73 倍になるので、その分を戻す（rich＝1 でちょうど戻す、それ以上で元より濃く）
+      if (rich && ev < 0) {
+        const Lc = 0.299 * r + 0.587 * gg + 0.114 * b, cs = Math.max(r, gg, b) - Math.min(r, gg, b);
+        const e = (Math.min(2.4, Math.exp(-ev * 0.45 * LN2 * rich)) - 1) * (1 - 0.6 * clamp(cs * 2, 0, 1)); // もともと鮮やかな色は控えめに
+        r = Lc + (r - Lc) * (1 + e); gg = Lc + (gg - Lc) * (1 + e); b = Lc + (b - Lc) * (1 + e);
+      }
       const sat = p[SAT] + deh * 0.25;
       if (sat) {
         const Lc = 0.299 * r + 0.587 * gg + 0.114 * b, cs = Math.max(r, gg, b) - Math.min(r, gg, b);
@@ -353,13 +370,19 @@ export function render(src, A, style, s, W, H) {
 
       // 5) 暗い所と明るい所に別々の色をのせる（スプリットトーン）
       if (split) {
-        const ws = (1 - t) * (1 - t) * s, wh = t * t * s;
+        // 暗い所の色は、もともと暖かい色（夕日・金色の葉）には弱くのせる。オレンジに青緑を混ぜると灰色になるため
+        const ws = (1 - t) * (1 - t) * s * (1 - 0.8 * clamp((r - b) * 5, 0, 1)), wh = t * t * s;
         r += split.sh[0] * ws + split.hi[0] * wh; gg += split.sh[1] * ws + split.hi[1] * wh; b += split.sh[2] * ws + split.hi[2] * wh;
       }
       // 5.5) 空気感：遠い所ほどうっすらかすませる（一眼の望遠・映画のような奥行き）
       if (haze && farV > 0) { const f = haze * farV * farV; r += (hz[0] - r) * f; gg += (hz[1] - gg) * f; b += (hz[2] - b) * f; }
-      // 5.6) 光の筋：光の色を「スクリーン」で重ねる（明るくなるだけで黒くはならない）
-      if (rayAmt && rayV > 0.02) { const q = Math.min(1, rayAmt * rayV); r = 1 - (1 - r) * (1 - q * rc[0]); gg = 1 - (1 - gg) * (1 - q * rc[1]); b = 1 - (1 - b) * (1 - q * rc[2]); }
+      // 5.6) 光の筋：光の通り道だけを、元の色を残したまま明るく・光の色に寄せる
+      // （前は写真のほぼ全体に白っぽい色を「スクリーン」で重ねていたので、膜がかかって色が消えていた）
+      if (rayAmt && rayV > 0.4) {
+        const q = Math.min(1, rayAmt * smooth(0.4, 1, rayV) ** 1.5);
+        r *= 1 + q * 0.9 * rc[0]; gg *= 1 + q * 0.9 * rc[1]; b *= 1 + q * 0.9 * rc[2]; // 今ある色を明るく（金色の葉は明るい金色に）
+        const sq = q * 0.3; r = 1 - (1 - r) * (1 - sq * rc[0]); gg = 1 - (1 - gg) * (1 - sq * rc[1]); b = 1 - (1 - b) * (1 - sq * rc[2]); // 少しだけ光を足す
+      }
       // 6) フェード（黒を少し浮かせる）と粒子
       if (fade) { r = fade + r * (1 - fade * 1.5); gg = fade + gg * (1 - fade * 1.5); b = fade + b * (1 - fade * 1.5); }
       if (grain) { const nz = (rnd() + rnd() - 1) * grain * (0.4 + 2.4 * t * (1 - t)); r += nz; gg += nz; b += nz; }

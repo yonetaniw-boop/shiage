@@ -6,6 +6,7 @@
 //   green 緑の色み（＋で金色・アンバー、−で青緑） / blue 青の深さ（−で青空を濃紺に）
 // global だけの項目：
 //   mid 仕上がりの「真ん中の明るさ」の目標（0〜1）。maxDark・autoDark は「どこまで暗くしてよいか」
+//   rich 暗くした分だけ色を濃くする量（0〜1。リールは暗くしても色が濃い）
 //   split 暗い所(sh)・明るい所(hi)にのせる色 [赤,緑,青] / fade 黒の浮き / vignette 周辺減光 / grain 粒子 / mono モノクロの混ぜ方 [赤,緑,青]
 //   haze 遠くのかすみ（hazeColor その色） / rays 光の筋（rayColor その色）※どちらも写っていない光を足す「補完」
 //
@@ -26,7 +27,7 @@ export const STYLES = [
   {
     id: "cinema", name: "シネマ", sub: "暗め・光を描く",
     global: {
-      mid: 0.2, maxDark: -2, autoDark: 1, contrast: 0.35, highlights: -0.3, clarity: 0.15, sat: -0.05, temp: 0.12,
+      mid: 0.2, maxDark: -2, autoDark: 1, contrast: 0.35, highlights: -0.3, clarity: 0.15, sat: 0, rich: 1.3, temp: 0.12,
       green: 0.85, blue: -0.65,
       split: { sh: [-0.04, 0.015, 0.05], hi: [0.07, 0.03, -0.05] },
       fade: 0.01, vignette: 0.45, grain: 0.01,
@@ -51,7 +52,7 @@ export const STYLES = [
   {
     id: "teal", name: "青緑", sub: "1色に寄せる・静か",
     global: {
-      mid: 0.22, maxDark: -2, autoDark: 1, contrast: 0.3, highlights: -0.25, clarity: 0.12, sat: -0.15, temp: -0.45,
+      mid: 0.22, maxDark: -2, autoDark: 1, contrast: 0.3, highlights: -0.25, clarity: 0.12, sat: -0.1, rich: 1.1, temp: -0.45,
       green: -1, blue: -0.2,
       split: { sh: [-0.07, 0.03, 0.06], hi: [-0.02, 0.04, 0.05] },
       fade: 0.02, vignette: 0.4, grain: 0.01,
@@ -96,7 +97,7 @@ export const STYLES = [
   {
     id: "film", name: "フィルム", sub: "やわらかい・あたたかい",
     global: {
-      mid: 0.4, maxDark: -1, autoDark: 0.7, contrast: -0.08, highlights: -0.4, shadows: 0.15, sat: -0.1, temp: 0.3, tint: 0.04, green: 0.45,
+      mid: 0.4, maxDark: -1, autoDark: 0.7, contrast: -0.08, highlights: -0.4, shadows: 0.15, sat: -0.1, rich: 0.6, temp: 0.3, tint: 0.04, green: 0.45,
       split: { sh: [0.0, 0.02, 0.04], hi: [0.05, 0.02, -0.03] },
       fade: 0.08, vignette: 0.3, grain: 0.045,
       haze: 0.12, hazeColor: [0.75, 0.66, 0.55], rays: 0.5, rayColor: [1, 0.82, 0.55],
@@ -115,7 +116,7 @@ export const STYLES = [
   },
   {
     id: "natural", name: "ナチュラル", sub: "一眼で撮ったように",
-    global: { mid: 0.45, contrast: 0.12, highlights: -0.45, shadows: 0.3, clarity: 0.12, sat: 0.15, blue: -0.15, vignette: 0.2, haze: 0.05, hazeColor: [0.7, 0.75, 0.8], rays: 0.2 },
+    global: { mid: 0.45, contrast: 0.12, highlights: -0.45, shadows: 0.3, clarity: 0.12, sat: 0.15, rich: 0.6, blue: -0.15, vignette: 0.2, haze: 0.05, hazeColor: [0.7, 0.75, 0.8], rays: 0.2 },
     geo: {
       bottom: { ev: -0.4, shadows: -0.1 },
       corner: { ev: -0.2, highlights: -0.3 },
