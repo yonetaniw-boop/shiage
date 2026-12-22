@@ -21,12 +21,34 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .btn:disabled { opacity: .4; }
 
 /* はじめの画面 */
-.start { max-width: 520px; margin: 0 auto; padding: 72px 24px 40px; text-align: center; display: flex; flex-direction: column; align-items: stretch; }
+.start { max-width: 520px; margin: 0 auto; padding: 24px 24px 40px; text-align: center; display: flex; flex-direction: column; align-items: stretch; }
 .kicker { font-size: 11px; letter-spacing: .32em; color: var(--mute); margin-bottom: 14px; }
 h1 { font-size: 36px; line-height: 1.35; font-weight: 900; margin-bottom: 18px; }
 .lead { color: #cfcfcf; line-height: 1.85; font-size: 15px; margin-bottom: 40px; }
 .start .btn.primary { min-height: 60px; font-size: 18px; margin-bottom: 8px; }
 .note { font-size: 12px; color: var(--mute); margin-top: 22px; line-height: 1.8; }
+.credit { font-size: 10px; color: #555; margin-top: 18px; }
+.tell { margin-left: auto; font-size: 12px; color: #ddd; border: 1px solid #444; border-radius: 999px; padding: 6px 12px; }
+.start h1 { font-size: 28px; margin-bottom: 14px; }
+.start .lead { font-size: 14px; margin-bottom: 30px; }
+
+/* 見本：元と仕上げを指で見比べる */
+.compare { position: relative; height: min(44vh, 440px); width: auto; margin: 4px auto 20px; aspect-ratio: 3 / 4; border-radius: 6px; overflow: hidden;
+  background: #111; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: ew-resize; --x: 50%; }
+.compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.cmpBefore { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--x)) 0 0); }
+.cmpBar { position: absolute; top: 0; bottom: 0; left: var(--x); width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.cmpBar i { position: absolute; top: 50%; left: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: #fff; }
+.cmpBar i::before { content: "‹ ›"; position: absolute; inset: 0; display: grid; place-items: center; color: #000; font-weight: 900; font-size: 15px; font-style: normal; }
+.cmpTag { position: absolute; top: 10px; font-size: 11px; background: rgba(0,0,0,.6); padding: 3px 9px; border-radius: 999px; pointer-events: none; }
+.cmpTag.l { left: 10px; } .cmpTag.r { right: 10px; }
+
+.steps { list-style: none; display: flex; justify-content: center; gap: 14px; margin: -18px 0 30px; font-size: 12px; color: #cfcfcf; }
+.steps li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.steps b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid #fff; font-size: 11px; }
+
+.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #fff; color: #000;
+  font-size: 13px; font-weight: 700; padding: 10px 18px; border-radius: 999px; z-index: 50; }
 
 /* 仕上げの画面 */
 .edit { max-width: 720px; margin: 0 auto; padding: 12px 14px calc(28px + env(safe-area-inset-bottom)); }

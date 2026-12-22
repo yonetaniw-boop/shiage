@@ -4,7 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
-  <title>AI仕上げ（仮）</title>
+  <title>SHIAGE｜撮った写真が、一眼レフの仕上がりに</title>
+  <meta name="description" content="スマホの写真を、AIが自動でマスク編集。空・人・奥行きを読み取って光と色を整え、背景をボカします。無料・登録なし・写真はスマホの外に出ません。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SHIAGE">
+  <meta property="og:title" content="SHIAGE｜撮った写真が、一眼レフの仕上がりに">
+  <meta property="og:description" content="AIが自動でマスク編集・背景ボケ。無料・登録なし・スマホでそのまま。">
+  <meta property="og:url" content="https://yonetaniw-boop.github.io/shiage/">
+  <meta property="og:image" content="https://yonetaniw-boop.github.io/shiage/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -12,19 +22,35 @@
 </head>
 <body>
   <header class="top">
-    <div class="logo">SHIAGE<span>AI仕上げ（仮）</span></div>
+    <div class="logo">SHIAGE<span>AI写真仕上げ</span></div>
+    <button id="tellApp" class="tell">友だちに教える</button>
   </header>
 
   <main>
     <!-- はじめの画面 -->
     <section id="home" class="start">
       <p class="kicker">AUTO MASKING EDIT</p>
-      <h1>撮るだけで、<br>プロの仕上げ。</h1>
-      <p class="lead">AIが写真を「空・木・地面・人」に分けて、<br>部分ごとに明るさと色を整えます。</p>
+      <h1>撮った写真が、<br>一眼レフの仕上がりに。</h1>
+
+      <!-- 見本：指で左右に動かして「元」と「仕上げ」を見比べる -->
+      <div class="compare" id="compare">
+        <img src="demo-after.jpg" alt="AIで仕上げた写真" draggable="false">
+        <div class="cmpBefore"><img src="demo-before.jpg" alt="元の写真" draggable="false"></div>
+        <div class="cmpBar"><i></i></div>
+        <span class="cmpTag l">元の写真</span><span class="cmpTag r">AIで仕上げ</span>
+      </div>
+
+      <p class="lead">AIが空・人・奥行きを読み取って、<br>部分ごとに光と色を整え、背景をボカします。</p>
+      <ol class="steps">
+        <li><b>1</b>撮る</li>
+        <li><b>2</b>AIが自動で仕上げ</li>
+        <li><b>3</b>保存</li>
+      </ol>
       <label class="btn primary">撮る<input id="camIn" type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn ghost">写真を選ぶ<input id="pickIn" type="file" accept="image/*" hidden></label>
       <p id="aiStatus" class="note">AIを準備中…</p>
-      <p class="note">ホーム画面に追加すると、ギャラリーの「共有」からも写真を送れます</p>
+      <p class="note">無料・登録なし。写真はスマホの外に出ません<br>ホーム画面に追加すると、ギャラリーの「共有」からも写真を送れます</p>
+      <p class="credit">見本の写真：Unsplash</p>
     </section>
 
     <!-- 仕上げの画面 -->

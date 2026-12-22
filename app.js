@@ -20,7 +20,7 @@ const curStyle = () => STYLES.find(s => s.id === st.style) || STYLES[0];
 
 // AI はページを開いたらすぐ読み込み始める（撮るころには準備ができているように）
 const aiReady = loadAI(p => { $("#aiStatus").textContent = `AIを読み込み中… ${Math.round(p * 100)}%（初回だけ約40MB）`; })
-  .then(() => { $("#aiStatus").textContent = "AIの準備OK。写真はスマホの外に出ません"; })
+  .then(() => { $("#aiStatus").textContent = "AIの準備OK"; })
   .catch(e => { console.error(e); $("#aiStatus").textContent = "AIの読み込みに失敗しました。通信を確かめて、開き直してください"; throw e; });
 
 // ===== 写真を受け取る =====
@@ -250,5 +250,39 @@ if (canShareFiles) $("#share").classList.remove("hidden");
 $("#share").addEventListener("click", async () => {
   if (!st.A) return;
   const { blob, name } = await fullJpeg();
-  try { await navigator.share({ files: [new File([blob], name, { type: "image/jpeg" })] }); } catch (e) { /* 閉じただけ */ }
+  // 写真といっしょにアプリの名前とリンクも渡す（X・LINE では文章として付く。Instagram は写真だけ）
+  try { await navigator.share({ files: [new File([blob], name, { type: "image/jpeg" })], text: `SHIAGE で仕上げ ${APP_URL}` }); } catch (e) { /* 閉じただけ */ }
 });
+
+// ===== 友だちに教える（アプリのリンクを送る。共有が使えなければリンクをコピー）=====
+const APP_URL = "https://yonetaniw-boop.github.io/shiage/";
+function toast(t) {
+  const d = document.createElement("div");
+  d.className = "toast"; d.textContent = t;
+  document.body.append(d);
+  setTimeout(() => d.remove(), 2200);
+}
+$("#tellApp").addEventListener("click", async () => {
+  const data = { title: "SHIAGE", text: "撮った写真が、一眼レフの仕上がりに。AIが自動で仕上げる無料アプリ", url: APP_URL };
+  if (navigator.share) { try { await navigator.share(data); } catch (e) { /* 閉じただけ */ } return; }
+  try { await navigator.clipboard.writeText(APP_URL); toast("リンクをコピーしました"); } catch (e) { prompt("このリンクを送ってください", APP_URL); }
+});
+
+// ===== 最初の画面の見本：指で動かして「元」と「仕上げ」を見比べる =====
+{
+  const box = $("#compare");
+  const set = p => box.style.setProperty("--x", `${Math.max(0, Math.min(100, p))}%`);
+  let touched = false, drag = false;
+  const at = e => { const r = box.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+  box.addEventListener("pointerdown", e => { touched = drag = true; box.setPointerCapture(e.pointerId); at(e); });
+  box.addEventListener("pointermove", e => { if (drag) at(e); });
+  for (const ev of ["pointerup", "pointercancel"]) box.addEventListener(ev, () => (drag = false));
+  // さわるまでは、ゆっくり左右に動いて「変わる」ことを見せる
+  const t0 = performance.now();
+  const sweep = t => {
+    if (touched || !$("#home") || $("#home").classList.contains("hidden")) return;
+    set(50 + 38 * Math.sin((t - t0) / 1400));
+    requestAnimationFrame(sweep);
+  };
+  requestAnimationFrame(sweep);
+}

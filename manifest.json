@@ -1,7 +1,7 @@
 {
-  "name": "AI仕上げ（仮）",
-  "short_name": "仕上げ",
-  "description": "撮った写真を、AIが部分ごとに自動で仕上げる",
+  "name": "SHIAGE（AI写真仕上げ）",
+  "short_name": "SHIAGE",
+  "description": "撮った写真が、一眼レフの仕上がりに。AIが自動でマスク編集・背景ボケ",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",

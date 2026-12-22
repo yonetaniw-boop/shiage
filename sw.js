@@ -1,9 +1,9 @@
 // sw.js — スマホでアプリとして動かすための裏方（サービスワーカー）
 // ・アプリのファイルを保存しておき、電波が弱くても開けるようにする
 // ・ギャラリーの「共有」からこのアプリに写真を送れるようにする
-const APP = "shiage-app-v6";
+const APP = "shiage-app-v7";
 const LIB = "shiage-lib-v1";
-const FILES = ["./", "index.html", "style.css", "app.js", "grade.js", "segment.js", "subject.js", "util.js", "styles.js", "lens.js", "manifest.json", "icon-192.png", "icon-512.png"];
+const FILES = ["./", "index.html", "style.css", "app.js", "grade.js", "segment.js", "subject.js", "util.js", "styles.js", "lens.js", "manifest.json", "icon-192.png", "icon-512.png", "demo-before.jpg", "demo-after.jpg"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
