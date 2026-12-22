@@ -9,6 +9,14 @@ const PREVIEW = 1280; // 画面で見る大きさ（長い辺）
 const FULL = 3000;    // 保存する大きさの上限（長い辺）。大きくするほど保存に時間がかかる（PCで4000pxが約5秒）
 const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
+// 使われ方を数える（GoatCounter の「イベント」。名前の回数だけ送る。写真は送らない）
+// 数えの部品がまだ読み込み中なら、ページを読み終えてから送る
+function count(name) {
+  const go = () => { try { window.goatcounter?.count?.({ path: name, title: name, event: true }); } catch (e) { /* 数えられなくてもアプリは動かす */ } };
+  if (window.goatcounter?.count || document.readyState === "complete") go();
+  else window.addEventListener("load", go, { once: true });
+}
+
 const st = {
   full: null, prev: null, A: null, result: null,
   style: localStorage.getItem("shiage-style") || STYLES[0].id,
@@ -21,7 +29,7 @@ const curStyle = () => STYLES.find(s => s.id === st.style) || STYLES[0];
 // AI はページを開いたらすぐ読み込み始める（撮るころには準備ができているように）
 const aiReady = loadAI(p => { $("#aiStatus").textContent = `AIを読み込み中… ${Math.round(p * 100)}%（初回だけ約40MB）`; })
   .then(() => { $("#aiStatus").textContent = "AIの準備OK"; })
-  .catch(e => { console.error(e); $("#aiStatus").textContent = "AIの読み込みに失敗しました。通信を確かめて、開き直してください"; throw e; });
+  .catch(e => { console.error(e); count("失敗：AIの読み込み"); $("#aiStatus").textContent = "AIの読み込みに失敗しました。通信を確かめて、開き直してください"; throw e; });
 
 // ===== 写真を受け取る =====
 for (const id of ["#camIn", "#pickIn", "#camIn2", "#pickIn2"]) {
@@ -51,6 +59,7 @@ async function openPhoto(file) {
   window.scrollTo(0, 0);
   st.A = null;
   showSubject();
+  count("写真を開いた");
   busy("写真を読み込み中…");
   try {
     const bmp = await createImageBitmap(file);
@@ -74,8 +83,10 @@ async function openPhoto(file) {
     buildStyles();
     update();
     busy(null);
+    count("仕上がった");
   } catch (e) {
     console.error(e);
+    count("失敗：写真の仕上げ");
     busy("うまく読み込めませんでした。別の写真で試してください");
   }
 }
@@ -222,6 +233,8 @@ async function fullJpeg() {
 $("#save").addEventListener("click", async () => {
   if (!st.A) return;
   const { blob, name } = await fullJpeg();
+  count("保存");
+  count(`保存した雰囲気：${curStyle().name}`);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -250,6 +263,7 @@ if (canShareFiles) $("#share").classList.remove("hidden");
 $("#share").addEventListener("click", async () => {
   if (!st.A) return;
   const { blob, name } = await fullJpeg();
+  count("共有");
   // 写真といっしょにアプリの名前とリンクも渡す（X・LINE では文章として付く。Instagram は写真だけ）
   try { await navigator.share({ files: [new File([blob], name, { type: "image/jpeg" })], text: `SHIAGE で仕上げ ${APP_URL}` }); } catch (e) { /* 閉じただけ */ }
 });
@@ -263,6 +277,7 @@ function toast(t) {
   setTimeout(() => d.remove(), 2200);
 }
 $("#tellApp").addEventListener("click", async () => {
+  count("友だちに教える");
   const data = { title: "SHIAGE", text: "撮った写真が、一眼レフの仕上がりに。AIが自動で仕上げる無料アプリ", url: APP_URL };
   if (navigator.share) { try { await navigator.share(data); } catch (e) { /* 閉じただけ */ } return; }
   try { await navigator.clipboard.writeText(APP_URL); toast("リンクをコピーしました"); } catch (e) { prompt("このリンクを送ってください", APP_URL); }

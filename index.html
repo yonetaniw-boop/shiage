@@ -50,7 +50,7 @@
       <label class="btn ghost">写真を選ぶ<input id="pickIn" type="file" accept="image/*" hidden></label>
       <p id="aiStatus" class="note">AIを準備中…</p>
       <p class="note">無料・登録なし。写真はスマホの外に出ません<br>ホーム画面に追加すると、ギャラリーの「共有」からも写真を送れます</p>
-      <p class="credit">見本の写真：Unsplash</p>
+      <p class="credit">見本の写真：Unsplash<br>利用状況の集計に GoatCounter を使っています（写真は送りません）</p>
     </section>
 
     <!-- 仕上げの画面 -->
@@ -98,6 +98,8 @@
     </section>
   </main>
 
+  <!-- 使った人数を数える（GoatCounter。Cookie なし・写真は送らない。PC の localhost では数えない）-->
+  <script data-goatcounter="https://shiage.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>
