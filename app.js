@@ -12,7 +12,7 @@ const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0
 const st = {
   full: null, prev: null, A: null, result: null,
   style: localStorage.getItem("shiage-style") || STYLES[0].id,
-  strength: 1, bokeh: 1, lensed: null, view: "after", holding: false,
+  strength: 1, bokeh: 0.2, lensed: null, view: "after", holding: false,
 };
 // 背景ボケをかけた絵（ボケの量が変わったときだけ作り直す）
 const lensPrev = () => (st.lensed ||= depthOfField(st.prev, st.A, st.bokeh, st.A.w, st.A.h));
@@ -168,7 +168,7 @@ async function focusAt(fx, fy, px, py) {
   await frame();
   if (refocus(st.A, fx, fy)) {
     st.lensed = null;
-    if ($("#bokeh").value === "0") { $("#bokeh").value = 100; $("#bokehVal").textContent = "100%"; st.bokeh = 1; }
+    if ($("#bokeh").value === "0") { $("#bokeh").value = 20; $("#bokehVal").textContent = "20%"; st.bokeh = 0.2; }
     update();
     buildStyles();
   }
